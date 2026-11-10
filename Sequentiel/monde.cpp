@@ -23,9 +23,10 @@ struct monde* generation(const char* filename) {
     for (int i=0; i<nb; i++) {
         m->mes_iles[i] = (struct ile*)malloc(sizeof(struct ile));
         f>>(m->mes_iles[i])->num>>(m->mes_iles[i])->nom >> (m->mes_iles[i])->nb_hab;
+/* Désactivé car c'est au processus qui reçoit d'initialiser son ile
         m->mes_iles[i]->liste_hab = (struct habitant**)malloc(m->mes_iles[i]->nb_hab*sizeof(struct habitant*));
         for (int j=0; j<m->mes_iles[i]->nb_hab; j++)
-            m->mes_iles[i]->liste_hab[j] = creation_habitant(m->mes_iles[i]->nom,j);
+            m->mes_iles[i]->liste_hab[j] = creation_habitant(m->mes_iles[i]->nom,j);    */
     }
 
     m->mat_adj = (int*)calloc(nb*nb,sizeof(int));
