@@ -59,29 +59,39 @@ int main(int argc, char** argv) {
         for (int i=0; i<infos[1]; i++)
             emballer(mm->mes_iles[i], sendBuff+(i*sheet));
     }
+
+// Calcul du nombre d'iles que le processus va devoir gérer (nombre d'iles/nprocs) + excedant pour Scatterv
+    int nbIles = (infos[1]/nprocs), surplus = (infos[1]%nprocs), pos = 0;
+
+    int* sendCounts = new int[nprocs]; //BYTE
+    int* displs = new int(nprocs); //BYTE
+    int* monNbIle = new int(nprocs);
+
+    for (int i=0; i<nprocs; i++) {
+        monNbIle[i] = nbIles + (i < surplus ? 1 : 0);
+        sendCounts[i] = monNbIle[i] * (int) sheet;
+        displs[i] = pos;
+        pos += sendCounts[i];
+    }   char* recvBuff = new char[sendCounts[pid]];
+
 // Génération du monde local
     struct monde* mondeLocal = (struct monde*) malloc(sizeof(struct monde));  // Récup monde.cpp
-    mondeLocal->mes_iles = (struct ile**) malloc(infos[1]*sizeof(struct ile*)); // Récup monde.cpp
-    for (int i=0; i<infos[1]; i++) {
+    mondeLocal->mes_iles = (struct ile**) malloc(monNbIle[pid]*sizeof(struct ile*)); // Récup monde.cpp
+    for (int i=0; i<monNbIle[pid]; i++) {
         mondeLocal->mes_iles[i] = (struct ile*)malloc(sizeof(struct ile)); // Récup monde.cpp
     }
 
-
-
-
-// Test de partage avec un Bcast    
-    MPI_Bcast(sendBuff, infos[1]*sheet, MPI_BYTE, root, MPI_COMM_WORLD);
-    for (int i=0; i<infos[1]; i++) {
-        deballer(sendBuff+(i*sheet), mondeLocal->mes_iles[i]);
+// Partage du tableau sendBuff
+    MPI_Scatterv(sendBuff, sendCounts, displs, MPI_BYTE, recvBuff, sendCounts[pid], MPI_BYTE, root, MPI_COMM_WORLD);
+    for (int i=0; i<monNbIle[pid]; i++) {
+        deballer(recvBuff+(i*sheet), mondeLocal->mes_iles[i]);
     }
-    if (pid==1) {
-        cout << "PID : " << pid << endl << "Mondes reçus :" << endl;
-        for (int i=0; i<infos[1]; i++)
-            cout << mondeLocal->mes_iles[i]->num << " " << mondeLocal->mes_iles[i]->nom << " " << mondeLocal->mes_iles[i]->nb_hab << endl;
-    }
+    for (int i=0; i<monNbIle[pid]; i++)
+        cout << "PID : " << pid << " : " << mondeLocal->mes_iles[i]->num << " " << mondeLocal->mes_iles[i]->nom << " " << mondeLocal->mes_iles[i]->nb_hab << endl;
+
 
 //  affichage_monde(mm); - Désactivé, ne sera pas utilisé tant qu'on ne regroupe pas les informations
-    delete [] infos, sendBuff;
+    delete [] infos, sendBuff, sendCounts, displs, monNbIle, recvBuff;
     liberer_monde(&mondeLocal);
     if (pid==root)
         liberer_monde(&mm);
