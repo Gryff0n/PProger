@@ -5,7 +5,7 @@ struct habitant* creation_habitant(char* nom, int suffixe) {
     h->age = rand()%50;
     sprintf(h->nom, "%d", suffixe);
     strcat(h->nom,nom);
-    h->revenu = revenu_min + ((float)rand()/(float)RAND_MAX)*(float)(revenu_max-revenu_min);
+    h->revenu = 0.0; //revenu_min + ((float)rand()/(float)RAND_MAX)*(float)(revenu_max-revenu_min);
     return h;
 }
 
@@ -51,9 +51,9 @@ struct monde* generation(const char* filename) {
    
 
 
-
+// Ajout de l'affichage du numéro (ID) de l'ile
 void affichage_ile(struct ile* ile) {
-    cout << ile->nom << "->" << ile->nb_hab << " habitants : ";
+    cout << ile->num << " " << ile->nom << "->" << ile->nb_hab << " habitants : ";
     for (int i=0; i<ile->nb_hab; i++) {
         affichage_habitant(ile->liste_hab[i]);
         cout << endl;
@@ -66,7 +66,7 @@ void affichage_monde(struct monde* m) {
         affichage_ile(m->mes_iles[i]);
     cout << "connectivité : " << endl;
     for (int i=0; i<m->nb_iles; i++) {
-        for (int j=0; j<m->nb_iles; j++)
+        for (int j=0; j<10/*m->nb_iles*/; j++)
             cout << m->mat_adj[i*m->nb_iles+j] << " ";
         cout << endl;
     }

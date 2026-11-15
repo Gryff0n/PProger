@@ -9,6 +9,7 @@ using namespace std;
 
 // Taille de la partie 'utile' de la Struct Ile générée par root 'mise à plat' : (int, char[10], int) 
 #define sheet (2*sizeof(int)+10)
+#define monIle (mondeLocal->mes_iles)
 
 /** @brief Sert à 'aplatir' les informations d'ile dans un char* colis.
 
@@ -32,6 +33,11 @@ static void deballer(const char* colis, ile* ile) {
     memcpy(&ile->nb_hab, colis+sizeof(int)+10, sizeof(int));
 }
 
+static void calculGini(ile* ile){ 
+    // TODO -------------------------------------------------------------------------------------------------
+    ile->gini = (float)rand();
+}
+
 
 int main(int argc, char** argv) {
 // Initialisation de l'environnement MPI
@@ -43,6 +49,8 @@ int main(int argc, char** argv) {
     char* fichier = argv[1];
     int root = atoi(argv[2]);
     struct monde* mm;
+    int annee = 0;
+    srand(time(nullptr));
 // Tableau des informations utiles [0-tailleDuTableau, 1-nombreTotalIles]
     int tinfos = 2;
     int* infos = new int[tinfos];
@@ -77,21 +85,73 @@ int main(int argc, char** argv) {
 // Génération du monde local
     struct monde* mondeLocal = (struct monde*) malloc(sizeof(struct monde));  // Récup monde.cpp
     mondeLocal->mes_iles = (struct ile**) malloc(monNbIle[pid]*sizeof(struct ile*)); // Récup monde.cpp
+    mondeLocal->nb_iles = monNbIle[pid];
+    mondeLocal->mat_adj = new int[monNbIle[pid]*infos[1]];
+    for (int i=0; i<monNbIle[pid]*infos[1]; i++)
+        mondeLocal->mat_adj[i] = 7;
+    mondeLocal->inflation = inflation_initiale;
     for (int i=0; i<monNbIle[pid]; i++) {
-        mondeLocal->mes_iles[i] = (struct ile*)malloc(sizeof(struct ile)); // Récup monde.cpp
+        monIle[i] = (struct ile*)malloc(sizeof(struct ile)); // Récup monde.cpp
+        monIle[i]->inflation = inflation_initiale;
     }
 
 // Partage du tableau sendBuff
     MPI_Scatterv(sendBuff, sendCounts, displs, MPI_BYTE, recvBuff, sendCounts[pid], MPI_BYTE, root, MPI_COMM_WORLD);
-    for (int i=0; i<monNbIle[pid]; i++) {
-        deballer(recvBuff+(i*sheet), mondeLocal->mes_iles[i]);
+    for (int i=0; i<monNbIle[pid]; i++) 
+        deballer(recvBuff+(i*sheet), monIle[i]);
+
+    pos = 0;
+    for (int i=0; i<nprocs; i++) { // Réutilisation de sendCounts et displs pour le nouveau scatter mat_adj
+        sendCounts[i] = monNbIle[i]*infos[1];
+        displs[i] = pos;
+        pos += sendCounts[i];
+    }   
+    int* sendMatrice = NULL;
+    if (pid==root)
+        sendMatrice = mm->mat_adj;
+    MPI_Scatterv(sendMatrice, sendCounts, displs, MPI_INT, mondeLocal->mat_adj, sendCounts[pid], MPI_INT, root, MPI_COMM_WORLD);
+
+ 
+// Initialisation du monde local
+    for (int i=0; i<monNbIle[pid]; i++){
+        monIle[i]->liste_hab = (struct habitant**) malloc(monIle[i]->nb_hab*sizeof(struct habitant*));
+        for (int j=0; j<monIle[i]->nb_hab; j++)
+            monIle[i]->liste_hab[j] = creation_habitant(monIle[i]->nom,j);
     }
-    for (int i=0; i<monNbIle[pid]; i++)
-        cout << "PID : " << pid << " : " << mondeLocal->mes_iles[i]->num << " " << mondeLocal->mes_iles[i]->nom << " " << mondeLocal->mes_iles[i]->nb_hab << endl;
+
+    while (annee < 5) {
+// Niveau 1 Fait [1,2,6] Wip [3] Reste [4,5]
+    for (int i=0; i<monNbIle[pid]; i++){ // Pour chacune de mes iles
+     // Mort puis naissance de 5% max des habitants 
+        int nbMorts = (int)(rand() % (int) (monIle[i]->nb_hab*0.05));
+        for (int a=0; a<nbMorts; a++) {
+            int idMort = rand()%monIle[i]->nb_hab;
+            char* b = new char[3];                          //
+            sprintf(b, "%d", annee);                        // changement du nom, peut etre à revoir
+            strcat(monIle[i]->liste_hab[idMort]->nom, b);   //
+            monIle[i]->liste_hab[idMort]->age = -1;
+            monIle[i]->liste_hab[idMort]->revenu = 0.0;
+        }
+     // Vieillissement à la fin d'une itération
+        for (int a=0; a<monIle[i]->nb_hab; a++) { // Pour chaque habitant de cette ile
+            monIle[i]->liste_hab[a]->age++;
+            if (monIle[i]->liste_hab[a]->age >= 18 && monIle[i]->liste_hab[a]->revenu == 0) // S'il devient majeur on initialise son revenu
+                monIle[i]->liste_hab[a]->revenu = revenu_min + ((float)rand()/(float)RAND_MAX)*(float)(revenu_max-revenu_min); // Récup monde.cpp
+        }
+        calculGini(monIle[i]); // MaJ du coef de gini pour l'ile
+    }
+
+    if (pid==1) {
+        affichage_ile(monIle[0]);
+    //    affichage_monde(mondeLocal);
+    }
+    annee++;
+}
+
 
 
 //  affichage_monde(mm); - Désactivé, ne sera pas utilisé tant qu'on ne regroupe pas les informations
-    delete [] infos, sendBuff, sendCounts, displs, monNbIle, recvBuff;
+    delete [] infos, sendBuff, sendMatrice, sendCounts, displs, monNbIle, recvBuff;
     liberer_monde(&mondeLocal);
     if (pid==root)
         liberer_monde(&mm);
