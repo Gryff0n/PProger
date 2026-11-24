@@ -2,12 +2,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <mpi.h>
+#include <cmath>
 
 #include "monde.hpp"
 
 using namespace std;
 
-// Taille de la partie 'utile' de la Struct Ile générée par root 'mise à plat' : (int, char[10], int) 
+// Taille de la partie 'utile' de la Struct Ile générée par root 'mise à plat' : (int, char[10], int)
 #define sheet (2*sizeof(int)+10)
 #define monIle (mondeLocal->mes_iles)
 
@@ -33,9 +34,30 @@ static void deballer(const char* colis, ile* ile) {
     memcpy(&ile->nb_hab, colis+sizeof(int)+10, sizeof(int));
 }
 
-static void calculGini(ile* ile){ 
-    // TODO -------------------------------------------------------------------------------------------------
-    ile->gini = (float)rand();
+static void calculGini(ile* ile){
+    int n = ile->nb_hab;
+    //si une ile est inhabittée ¯\(ツ)/¯
+    if(n<=0) {
+      ile->gini = 0.0f;
+      return;
+    }
+    double somme = 0.0;
+    double ecarts = 0.0;
+
+    //pour chaque habitant
+    for(int i = 0; i<n; i++) {
+      double ri = ile-> liste_hab[i] -> revenu;
+      somme += ri;  //on ajoute son revenu a la somme
+      for(int j=0; j<n; j++) {
+        // fabs(x) <=> valeur absolu du float x
+        ecarts += fabs(ri - ile->liste_hab[j]->revenu); //et on ajoute son écart de revenu par rapport aux autres habitants
+      }
+    }
+
+    double M = somme / n;  //donc le revenu moyen
+    double E = ecarts / ((double)n*n); //l'écart moyen entre 2 habitants
+
+    ile->gini = (M > 0.0) ? (float)(E / (2.0 * M)) : 0.0f; //garde fou pour éviter une potentielle division par 0.
 }
 
 
@@ -97,7 +119,7 @@ int main(int argc, char** argv) {
 
 // Partage du tableau sendBuff
     MPI_Scatterv(sendBuff, sendCounts, displs, MPI_BYTE, recvBuff, sendCounts[pid], MPI_BYTE, root, MPI_COMM_WORLD);
-    for (int i=0; i<monNbIle[pid]; i++) 
+    for (int i=0; i<monNbIle[pid]; i++)
         deballer(recvBuff+(i*sheet), monIle[i]);
 
     pos = 0;
@@ -105,13 +127,13 @@ int main(int argc, char** argv) {
         sendCounts[i] = monNbIle[i]*infos[1];
         displs[i] = pos;
         pos += sendCounts[i];
-    }   
+    }
     int* sendMatrice = NULL;
     if (pid==root)
         sendMatrice = mm->mat_adj;
     MPI_Scatterv(sendMatrice, sendCounts, displs, MPI_INT, mondeLocal->mat_adj, sendCounts[pid], MPI_INT, root, MPI_COMM_WORLD);
 
- 
+
 // Initialisation du monde local
     for (int i=0; i<monNbIle[pid]; i++){
         monIle[i]->liste_hab = (struct habitant**) malloc(monIle[i]->nb_hab*sizeof(struct habitant*));
@@ -120,9 +142,9 @@ int main(int argc, char** argv) {
     }
 
     while (annee < 5) {
-// Niveau 1 Fait [1,2,6] Wip [3] Reste [4,5]
+// Niveau 1 Fait [1,2,3,4,6] Reste [5]
     for (int i=0; i<monNbIle[pid]; i++){ // Pour chacune de mes iles
-     // Mort puis naissance de 5% max des habitants 
+     // Mort puis naissance de 5% max des habitants
         int nbMorts = (int)(rand() % (int) (monIle[i]->nb_hab*0.05));
         for (int a=0; a<nbMorts; a++) {
             int idMort = rand()%monIle[i]->nb_hab;
