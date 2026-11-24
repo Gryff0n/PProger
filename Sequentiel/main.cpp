@@ -67,12 +67,19 @@ int main(int argc, char** argv) {
     MPI_Init(&argc, &argv);
     MPI_Comm_rank(MPI_COMM_WORLD, &pid);
     MPI_Comm_size(MPI_COMM_WORLD, &nprocs);
+
+    if (argc < 3) {
+      if (pid == 0) fprintf(stderr, "usage: %s fichier root\n", argv[0]);
+      MPI_Finalize();
+      return EXIT_FAILURE;
+    }
+
 // Récupération des variables en ligne de commande
     char* fichier = argv[1];
     int root = atoi(argv[2]);
     struct monde* mm;
     int annee = 0;
-    srand(time(nullptr));
+    srand(time(nullptr) + pid);
 // Tableau des informations utiles [0-tailleDuTableau, 1-nombreTotalIles]
     int tinfos = 2;
     int* infos = new int[tinfos];
@@ -94,8 +101,8 @@ int main(int argc, char** argv) {
     int nbIles = (infos[1]/nprocs), surplus = (infos[1]%nprocs), pos = 0;
 
     int* sendCounts = new int[nprocs]; //BYTE
-    int* displs = new int(nprocs); //BYTE
-    int* monNbIle = new int(nprocs);
+    int* displs = new int[nprocs]; //BYTE
+    int* monNbIle = new int[nprocs];
 
     for (int i=0; i<nprocs; i++) {
         monNbIle[i] = nbIles + (i < surplus ? 1 : 0);
@@ -108,7 +115,7 @@ int main(int argc, char** argv) {
     struct monde* mondeLocal = (struct monde*) malloc(sizeof(struct monde));  // Récup monde.cpp
     mondeLocal->mes_iles = (struct ile**) malloc(monNbIle[pid]*sizeof(struct ile*)); // Récup monde.cpp
     mondeLocal->nb_iles = monNbIle[pid];
-    mondeLocal->mat_adj = new int[monNbIle[pid]*infos[1]];
+    mondeLocal->mat_adj = (int*) malloc(monNbIle[pid] * infos[1] * sizeof(int));
     for (int i=0; i<monNbIle[pid]*infos[1]; i++)
         mondeLocal->mat_adj[i] = 7;
     mondeLocal->inflation = inflation_initiale;
@@ -145,14 +152,16 @@ int main(int argc, char** argv) {
 // Niveau 1 Fait [1,2,3,4,6] Reste [5]
     for (int i=0; i<monNbIle[pid]; i++){ // Pour chacune de mes iles
      // Mort puis naissance de 5% max des habitants
-        int nbMorts = (int)(rand() % (int) (monIle[i]->nb_hab*0.05));
+       int maxMorts = (int)(monIle[i]->nb_hab * 0.05);
+       int nbMorts  = (maxMorts > 0) ? rand() % (maxMorts + 1) : 0;
+
         for (int a=0; a<nbMorts; a++) {
             int idMort = rand()%monIle[i]->nb_hab;
-            char* b = new char[3];                          //
-            sprintf(b, "%d", annee);                        // changement du nom, peut etre à revoir
-            strcat(monIle[i]->liste_hab[idMort]->nom, b);   //
-            monIle[i]->liste_hab[idMort]->age = -1;
-            monIle[i]->liste_hab[idMort]->revenu = 0.0;
+            struct habitant* h = monIle[i]->liste_hab[idMort];
+            size_t len = strlen(h->nom);
+            snprintf(h->nom + len, sizeof(h->nom) - len, "%d", annee);
+            h->age = -1;
+            h->revenu = 0.0;                       // changement du nom, peut etre à revoir
         }
      // Vieillissement à la fin d'une itération
         for (int a=0; a<monIle[i]->nb_hab; a++) { // Pour chaque habitant de cette ile
@@ -163,7 +172,7 @@ int main(int argc, char** argv) {
         calculGini(monIle[i]); // MaJ du coef de gini pour l'ile
     }
 
-    if (pid==1) {
+    if (pid==0 && monNbIle[pid] > 0) {
         affichage_ile(monIle[0]);
     //    affichage_monde(mondeLocal);
     }
@@ -173,7 +182,13 @@ int main(int argc, char** argv) {
 
 
 //  affichage_monde(mm); - Désactivé, ne sera pas utilisé tant qu'on ne regroupe pas les informations
-    delete [] infos, sendBuff, sendMatrice, sendCounts, displs, monNbIle, recvBuff;
+    delete[] infos;
+    delete[] sendBuff;
+    delete[] sendCounts;
+    delete[] displs;
+    delete[] monNbIle;
+    delete[] recvBuff;
+
     liberer_monde(&mondeLocal);
     if (pid==root)
         liberer_monde(&mm);
