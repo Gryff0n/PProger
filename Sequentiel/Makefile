@@ -12,7 +12,7 @@ all: main
 main: main.o monde.o
 	$(MPICXX) $(CFLAGS) -o $@ $^
 
-run:
+run: main
 	@mpirun -np 4 ./main ./monde1.txt 0
 
 valgrind: main

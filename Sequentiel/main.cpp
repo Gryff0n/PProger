@@ -149,7 +149,7 @@ int main(int argc, char** argv) {
     }
 
     while (annee < 5) {
-// Niveau 1 Fait [1,2,3,4,6] Reste [5]
+// Niveau 1 Fait [1,2,3,4,5,6]
     for (int i=0; i<monNbIle[pid]; i++){ // Pour chacune de mes iles
      // Mort puis naissance de 5% max des habitants
        int maxMorts = (int)(monIle[i]->nb_hab * 0.05);
@@ -163,6 +163,14 @@ int main(int argc, char** argv) {
             h->age = -1;
             h->revenu = 0.0;                       // changement du nom, peut etre à revoir
         }
+
+        // 5 : indexation des revenu sur l'inflation
+        for (int a=0; a<monIle[i]->nb_hab; a++) {
+            struct habitant* h = monIle[i]->liste_hab[a];
+            if (h->age >= 18)
+                h->revenu *= (1.0f + monIle[i]->inflation / 100.0f);
+        }
+
      // Vieillissement à la fin d'une itération
         for (int a=0; a<monIle[i]->nb_hab; a++) { // Pour chaque habitant de cette ile
             monIle[i]->liste_hab[a]->age++;
