@@ -148,6 +148,22 @@ int main(int argc, char** argv) {
             monIle[i]->liste_hab[j] = creation_habitant(monIle[i]->nom,j);
     }
 
+    //variables ajoutées pour le 2.1
+
+    int nbTotal = infos[1];
+    float* giniLocal  = new float[monNbIle[pid]];
+    float* giniGlobal = new float[nbTotal];
+    int*   countsG    = new int[nprocs];
+    int*   displsG    = new int[nprocs];
+
+    int p0 = 0;
+    for (int p=0; p<nprocs; p++) {
+        countsG[p] = monNbIle[p];
+        displsG[p] = p0;
+        p0 += monNbIle[p];
+    }
+
+
     while (annee < 5) {
 // Niveau 1 Fait [1,2,3,4,5,6]
     for (int i=0; i<monNbIle[pid]; i++){ // Pour chacune de mes iles
@@ -180,6 +196,34 @@ int main(int argc, char** argv) {
         calculGini(monIle[i]); // MaJ du coef de gini pour l'ile
     }
 
+
+    // Exo 2.1 si une île voisine a un Gini supérieur, +5 % pour les moins de 25 ans
+    for (int i=0; i<monNbIle[pid]; i++)
+        giniLocal[i] = monIle[i]->gini;
+
+    MPI_Allgatherv(giniLocal, monNbIle[pid], MPI_FLOAT,
+                giniGlobal, countsG, displsG, MPI_FLOAT, MPI_COMM_WORLD);
+
+    if (pid == 0) {
+        printf("Annee %d, Gini :", annee);
+        for (int j=0; j<nbTotal; j++) printf(" %d:%.3f", j, giniGlobal[j]);
+        printf("\n");
+    }
+
+    for (int i=0; i<monNbIle[pid]; i++) {
+        bool voisineSuperieure = false;
+        for (int j=0; j<nbTotal && !voisineSuperieure; j++)
+            if (mondeLocal->mat_adj[i*nbTotal + j] == 1 && giniGlobal[j] > monIle[i]->gini)
+                voisineSuperieure = true;
+
+        if (voisineSuperieure)
+            for (int a=0; a<monIle[i]->nb_hab; a++) {
+                struct habitant* h = monIle[i]->liste_hab[a];
+                if (h->age < 25)
+                    h->revenu *= 1.05f;
+            }
+    }
+
     if (pid==0 && monNbIle[pid] > 0) {
         affichage_ile(monIle[0]);
     //    affichage_monde(mondeLocal);
@@ -196,6 +240,10 @@ int main(int argc, char** argv) {
     delete[] displs;
     delete[] monNbIle;
     delete[] recvBuff;
+    delete[] giniLocal;
+    delete[] giniGlobal;
+    delete[] countsG;
+    delete[] displsG;
 
     liberer_monde(&mondeLocal);
     if (pid==root)
