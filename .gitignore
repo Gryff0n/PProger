@@ -2,3 +2,5 @@
 *.exe
 main
 .vscode
+.out
+.log

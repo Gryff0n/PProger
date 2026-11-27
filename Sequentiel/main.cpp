@@ -60,6 +60,41 @@ static void calculGini(ile* ile){
     ile->gini = (M > 0.0) ? (float)(E / (2.0 * M)) : 0.0f; //garde fou pour éviter une potentielle division par 0.
 }
 
+/** @brief Fonction compareTo pour le QuickSort
+    DISCLAIMER : source aide Claude car je galérais avec les pointeurs
+
+    @param Quicksort qui gère
+ */
+int compare(const void* a, const void* b) {
+    const struct habitant* ha = *(const struct habitant * const *)a;
+    const struct habitant* hb = *(const struct habitant * const *)b;
+    // ne pas renvoyer directement ha->revenu - hb->revenu à cause du cast float > int
+    return ha->revenu > hb->revenu ? 1 : -1;
+}
+
+/** @brief Fonction qui trie ile->liste_hab selon leur revenu et renvoie la médiane
+
+    @param ile* ile - pointeur vers l'ile dont on souhaite trier et calculer la médiane
+*/
+static float median(ile* ile) {
+    qsort(ile->liste_hab, ile->nb_hab , sizeof(struct habitant *), compare); // On trie liste_hab
+    return ile->liste_hab[ile->nb_hab/2]->revenu; // On prends la personne au centre du tableau
+}
+
+/** @brief Renvoie le plus grand jet d'un dé de valeur dice sur nb lancés
+
+    @param int dice : Nombre de faces du dé
+    @param int nb : nombre de lancés à effectuer
+ */
+static int roll(int dice, int nb) {
+    int res = 0;
+    for (int i=0; i<nb; i++) {
+        int roll = 1 + (int) (rand() % dice);
+        if (res<roll)
+            res = roll;
+    }
+    return res;        
+}
 
 int main(int argc, char** argv) {
 // Initialisation de l'environnement MPI
@@ -78,7 +113,7 @@ int main(int argc, char** argv) {
     char* fichier = argv[1];
     int root = atoi(argv[2]);
     struct monde* mm;
-    int annee = 0;
+    int annee = 1;
     srand(time(nullptr) + pid);
 // Tableau des informations utiles [0-tailleDuTableau, 1-nombreTotalIles]
     int tinfos = 2;
@@ -155,6 +190,10 @@ int main(int argc, char** argv) {
     float* giniGlobal = new float[nbTotal];
     int*   countsG    = new int[nprocs];
     int*   displsG    = new int[nprocs];
+    float* medianLocal = new float[monNbIle[pid]];
+    float* medianGlobal = new float[infos[1]];
+    int* matLocal = new int[monNbIle[pid]*infos[1]];
+    int* matGlobal = new int[infos[1]*infos[1]];
 
     int p0 = 0;
     for (int p=0; p<nprocs; p++) {
@@ -164,7 +203,7 @@ int main(int argc, char** argv) {
     }
 
 
-    while (annee < 5) {
+    while (annee < 6) {
 // Niveau 1 Fait [1,2,3,4,5,6]
     for (int i=0; i<monNbIle[pid]; i++){ // Pour chacune de mes iles
      // Mort puis naissance de 5% max des habitants
@@ -196,7 +235,7 @@ int main(int argc, char** argv) {
         calculGini(monIle[i]); // MaJ du coef de gini pour l'ile
     }
 
-
+// Niveau 2
     // Exo 2.1 si une île voisine a un Gini supérieur, +5 % pour les moins de 25 ans
     for (int i=0; i<monNbIle[pid]; i++)
         giniLocal[i] = monIle[i]->gini;
@@ -224,13 +263,79 @@ int main(int argc, char** argv) {
             }
     }
 
+    // 2.2 Tous les 5 ans, calcul médiane et si diff entre voisin alors roll des ponts
+    if (annee%5==0) {
+        for (int i=0; i<monNbIle[pid]; i++)  // Pour chacune de mes iles je trie et calcule la médiane
+            medianLocal[i] = median(monIle[i]);
+        MPI_Allgatherv(medianLocal, monNbIle[pid], MPI_FLOAT, medianGlobal, countsG, displsG, MPI_FLOAT, MPI_COMM_WORLD);
+    // Toutes les médiannes sont maintenant connues, on peux comparer
+        for (int i=0; i<monNbIle[pid]; i++) {
+            for (int j=0; j<nbTotal; j++) {
+                matLocal[i*nbTotal + j] = 0;
+                if (mondeLocal->mat_adj[i*nbTotal + j]==1) { // S'il y a un pont
+                    if (medianLocal[i] > medianGlobal[j]*1.05) // Si ma médiane > 105% celle du voisin
+                        matLocal[i*nbTotal + j] = roll(6,4); // 4 rolls pour essayer de détruire le pont
+                    else if (medianLocal[i] < medianGlobal[j]*0.95) // Si ma médiane < 95% celle du voisin
+                        matLocal[i*nbTotal + j] = roll(6,2); // 2 rolls pour essayer de sauver le pont
+                } 
+            }
+        }
+        
+        p0 = 0; // Réutilisation de countsG et displs pour créer la matrice globale des lancés de dés
+        for (int p=0; p<nprocs; p++) {
+            countsG[p] = monNbIle[p]*infos[1];
+            displsG[p] = p0;
+            p0 += countsG[p];
+        }   MPI_Allgatherv(matLocal, monNbIle[pid]*infos[1], MPI_INT, matGlobal, countsG, displsG, MPI_INT, MPI_COMM_WORLD);
+
+        for (int i=0; i<monNbIle[pid]; i++) {
+            for (int j=0; j<nbTotal; j++)
+                if (matGlobal[monIle[i]->num*nbTotal + j]!=0) {
+                 // Si ma médiane > 105% celle du voisin && que mon score est supérieur au sien
+                    if (medianLocal[i] > medianGlobal[j]*1.05 && matGlobal[monIle[i]->num*nbTotal + j]>matGlobal[j*nbTotal + monIle[i]->num])
+                        mondeLocal->mat_adj[i*nbTotal + j]=0; // retire le pont
+                 // Si ma médiane < 95% celle du voisin && que mon score est inférieur au sien
+                    else if (medianLocal[i] < medianGlobal[j]*0.95 && matGlobal[monIle[i]->num*nbTotal + j]<matGlobal[j*nbTotal + monIle[i]->num])
+                        mondeLocal->mat_adj[i*nbTotal + j]=0; // retire le pont
+                }
+        }
+    }
+
+
+
     if (pid==0 && monNbIle[pid] > 0) {
-        affichage_ile(monIle[0]);
+    //    cout << annee << " [" << medianGlobal[0] << ", " << medianGlobal[1] << ", "  << medianGlobal[2] << ", "<< medianGlobal[3] << ", " << medianGlobal[4] << ", " << medianGlobal[5] << ", " << medianGlobal[6] << ", "<< medianGlobal[7] << ", " << medianGlobal[8] << ", " << medianGlobal[9] << "]" << endl << endl;
+    //    affichage_ile(monIle[0]);
     //    affichage_monde(mondeLocal);
     }
     annee++;
-}
-
+}   
+ // Tests et print des matrices d'adjacences & rolls
+/*        int* recvBuff2 = (pid==root) ? mm->mat_adj : NULL;
+        p0 = 0;
+        for (int p=0; p<nprocs; p++) {
+            countsG[p] = monNbIle[p]*nbTotal;
+            displsG[p] = p0;
+            p0 += countsG[p];
+        }   MPI_Gatherv(mondeLocal->mat_adj, monNbIle[pid]*nbTotal, MPI_INT, recvBuff2, countsG, displsG, MPI_INT, root, MPI_COMM_WORLD);
+    if (pid==3)
+        cout << "Ile 9 : " << median(mondeLocal->mes_iles[1]) << endl;
+    if (pid==0) {
+        cout << "Ile 0 : " << median(mondeLocal->mes_iles[0]) << endl;
+        cout << "MATRICE ROLL GLOBALE : " << endl;
+        for (int i=0; i<nbTotal; i++) {
+            for (int j=0; j<nbTotal; j++) 
+                cout << matGlobal[i*nbTotal + j];
+            cout << endl;
+        }
+        cout << "MATRICE ADJ : " << endl;
+        for (int i=0; i<nbTotal; i++) {
+            for (int j=0; j<nbTotal; j++) 
+                cout << mm->mat_adj[i*nbTotal + j];
+            cout << endl;
+        }
+    }
+*/
 
 
 //  affichage_monde(mm); - Désactivé, ne sera pas utilisé tant qu'on ne regroupe pas les informations
@@ -244,6 +349,10 @@ int main(int argc, char** argv) {
     delete[] giniGlobal;
     delete[] countsG;
     delete[] displsG;
+    delete[] medianLocal;
+    delete[] medianGlobal;
+    delete[] matLocal;
+    delete[] matGlobal;
 
     liberer_monde(&mondeLocal);
     if (pid==root)
