@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <mpi.h>
 #include <cmath>
+#include <cfloat>
 
 #include "monde.hpp"
 
@@ -94,6 +95,28 @@ static int roll(int dice, int nb) {
             res = roll;
     }
     return res;        
+}
+
+/** @brief Calcule le revenu moyen et l'âge moyen des habitants d'une ile.
+
+    @param const ile* ile - ile à analyser
+    @param float* revenuMoyen - [out] revenu moyen
+    @param float* ageMoyen - [out] âge moyen
+*/
+static void calculMoyennes(const ile* ile, float* revenuMoyen, float* ageMoyen) {
+    int n = ile->nb_hab;
+    if (n <= 0) {
+        *revenuMoyen = 0.0f;
+        *ageMoyen = 0.0f;
+        return;
+    }
+    double sommeRevenu = 0.0, sommeAge = 0.0;
+    for (int i = 0; i < n; i++) {
+        sommeRevenu += ile->liste_hab[i]->revenu;
+        sommeAge    += ile->liste_hab[i]->age;
+    }
+    *revenuMoyen = (float)(sommeRevenu / n);
+    *ageMoyen    = (float)(sommeAge / n);
 }
 
 int main(int argc, char** argv) {
@@ -203,7 +226,7 @@ int main(int argc, char** argv) {
     }
 
 
-    while (annee < 6) {
+    while (annee < 31) {
 // Niveau 1 Fait [1,2,3,4,5,6]
     for (int i=0; i<monNbIle[pid]; i++){ // Pour chacune de mes iles
      // Mort puis naissance de 5% max des habitants
@@ -299,6 +322,131 @@ int main(int argc, char** argv) {
                         mondeLocal->mat_adj[i*nbTotal + j]=0; // retire le pont
                 }
         }
+
+        p0 = 0;
+        for (int p = 0; p < nprocs; p++) {
+            countsG[p] = monNbIle[p];
+            displsG[p] = p0;
+            p0 += monNbIle[p];
+        }
+    }
+
+    //niveau 3, classification des iles tout les 10 ans
+
+    if(annee % 10 == 0) {
+        // 3 floats par ile locale : [gini, revenuMoyen, ageMoyen]
+        float* vecLocal = new float[monNbIle[pid] * 3];
+
+        for (int i = 0; i < monNbIle[pid]; i++) {
+            float revMoy, ageMoy;
+            calculMoyennes(monIle[i], &revMoy, &ageMoy);
+            vecLocal[i*3 + 0] = monIle[i]->gini;
+            vecLocal[i*3 + 1] = revMoy;
+            vecLocal[i*3 + 2] = ageMoy;
+        }
+
+        // min/max locaux par colonne
+        float minLoc[3] = { FLT_MAX,  FLT_MAX,  FLT_MAX};
+        float maxLoc[3] = {-FLT_MAX, -FLT_MAX, -FLT_MAX};
+        for (int i = 0; i < monNbIle[pid]; i++)
+            for (int k = 0; k < 3; k++) {
+                float v = vecLocal[i*3 + k];
+                if (v < minLoc[k]) minLoc[k] = v;
+                if (v > maxLoc[k]) maxLoc[k] = v;
+            }
+
+        // min/max globaux 
+        float minGlob[3], maxGlob[3];
+        MPI_Allreduce(minLoc, minGlob, 3, MPI_FLOAT, MPI_MIN, MPI_COMM_WORLD);
+        MPI_Allreduce(maxLoc, maxGlob, 3, MPI_FLOAT, MPI_MAX, MPI_COMM_WORLD);
+
+        // normalisation dans une copie
+        float* vecNorm = new float[monNbIle[pid] * 3];
+        for (int i = 0; i < monNbIle[pid]; i++)
+            for (int k = 0; k < 3; k++) {
+                float etendue = maxGlob[k] - minGlob[k];
+                vecNorm[i*3 + k] = (etendue > 0.0f)
+                                ? (vecLocal[i*3 + k] - minGlob[k]) / etendue
+                                : 0.0f;   // garde-fou : colonne constante
+            }
+
+        float centres[9] = {0};   // 3 centres x 3 caractéristiques [gini, revenu, age]
+
+        // centres
+        for (int i = 0; i < monNbIle[pid]; i++)
+            if (monIle[i]->num <= 2)
+                for (int k = 0; k < 3; k++)
+                    centres[monIle[i]->num * 3 + k] = vecNorm[i*3 + k];
+
+        MPI_Allreduce(MPI_IN_PLACE, centres, 9, MPI_FLOAT, MPI_SUM, MPI_COMM_WORLD);
+
+
+        //algo Kmeans
+        int* label = new int[monNbIle[pid]];
+        for (int i = 0; i < monNbIle[pid]; i++) label[i] = -1;
+
+        for (int iter = 0; iter < 100; iter++) {
+            float sommes[9] = {0};
+            int   comptes[3] = {0};
+            int   changement = 0;
+
+            // chaque ile va vers le centre le plus proche (local)
+            for (int i = 0; i < monNbIle[pid]; i++) {
+                int best = 0;
+                float bestD = FLT_MAX;
+                for (int c = 0; c < 3; c++) {
+                    float d = 0.0f;
+                    for (int k = 0; k < 3; k++) {
+                        float diff = vecNorm[i*3 + k] - centres[c*3 + k];
+                        d += diff * diff;      //pas besoin de sqrt
+                    }
+                    if (d < bestD) { bestD = d; best = c; }
+                }
+                if (label[i] != best) changement = 1;
+                label[i] = best;
+
+                comptes[best]++;
+                for (int k = 0; k < 3; k++)
+                    sommes[best*3 + k] += vecNorm[i*3 + k];
+            }
+
+            // mise en commun sommes, comptes et est ce qu'il y a eu un changement"
+            MPI_Allreduce(MPI_IN_PLACE, sommes,      9, MPI_FLOAT, MPI_SUM, MPI_COMM_WORLD);
+            MPI_Allreduce(MPI_IN_PLACE, comptes,     3, MPI_INT,   MPI_SUM, MPI_COMM_WORLD);
+            MPI_Allreduce(MPI_IN_PLACE, &changement, 1, MPI_INT,   MPI_MAX, MPI_COMM_WORLD);
+
+            // nouveaux centres = moyenne des vecteurs du cluster
+            for (int c = 0; c < 3; c++)
+                if (comptes[c] > 0)                       // sinon le centre ne bouge pas
+                    for (int k = 0; k < 3; k++)
+                        centres[c*3 + k] = sommes[c*3 + k] / comptes[c];
+
+            // arrêt
+            if (!changement) break;
+        }
+
+        float delta[3];                     // ajustement d'inflation par cluster
+        for (int c = 0; c < 3; c++) {
+            int rang = 0;                   // nombre de centres avec un Gini plus élevé
+            for (int c2 = 0; c2 < 3; c2++)
+                if (centres[c2*3] > centres[c*3]) rang++;
+            delta[c] = (rang == 0) ? -0.5f : (rang == 1 ? 0.0f : 0.5f);
+        }
+
+        for (int i = 0; i < monNbIle[pid]; i++)
+            monIle[i]->inflation += delta[label[i]];
+
+
+        for (int i = 0; i < monNbIle[pid]; i++)
+            printf("Ile %d (%s) : %d hab, gini %.3f, inflation %.1f\n",
+            monIle[i]->num, monIle[i]->nom, monIle[i]->nb_hab,
+            monIle[i]->gini, monIle[i]->inflation);
+
+        delete[] vecLocal;
+        delete[] vecNorm;
+        delete[] label;
+
+
     }
 
 
@@ -353,7 +501,6 @@ int main(int argc, char** argv) {
     delete[] medianGlobal;
     delete[] matLocal;
     delete[] matGlobal;
-
     liberer_monde(&mondeLocal);
     if (pid==root)
         liberer_monde(&mm);
