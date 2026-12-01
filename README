@@ -1,1 +1,24 @@
+Projet de Programmation parallèle codé par Fellouh Corentin & Douchet Loïc lors du Master 1 ARIAS 2026-2027
 
+Comment lancer le programme :
+Un Makefile est mis à disposition afin de compiler le projet et le faire tourner avec un set de données fournies.
+Liste des commandes :
+    - make : compile tous les fichiers nécessaires.
+    - make run : compile tous les fichiers nécessaires et execute le programme avec 4 processus et le fichier "monde1.txt" et le processus 0 en root.
+    - make run100 : compile tous les fichiers nécessaires et execute le programme avec 4 processus et le fichier "monde100.txt" et le processus 0 en root.
+    - make valgrind : Compile tous les fichiers nécessaires et execute le programme en vérifiant les fuites mémoires.
+    - make clean & cleanall.
+
+Pour executer le programme manuellement (considérant qu vous executez la commende depuis le chemin ./sequentiel):
+    mpirun -np NPROCS ./main ./MON_FICHER.txt ROOT
+        - NPROCS : int (nombre de processus)
+        - ./MON_FICHIER.txt : path de votre fichier texte au format attendu
+        - ROOT : int (id du processus qui sera le maitre)
+
+Format du fichier .txt attendu :
+X - nombre d'iles
+x lignes au format : NUMERO NOM NOMBRE_HABITANTS
+Y - nombre de ponts
+y lignes au format : ILE_1 ILE_2
+
+Il est préférable que NOM soit aussi petit que possible.

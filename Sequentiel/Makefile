@@ -14,6 +14,9 @@ main: main.o monde.o
 
 run: main
 	@mpirun -np 4 ./main ./monde1.txt 0
+	
+run100: main
+	@mpirun -np 4 ./main ./monde100.txt 0
 
 valgrind: main
 	@rm -f valgrind.*.log valgrind.out

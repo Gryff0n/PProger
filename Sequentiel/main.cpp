@@ -4,6 +4,7 @@
 #include <mpi.h>
 #include <cmath>
 #include <cfloat>
+#include <chrono>
 
 #include "monde.hpp"
 
@@ -119,6 +120,17 @@ static void calculMoyennes(const ile* ile, float* revenuMoyen, float* ageMoyen) 
     *ageMoyen    = (float)(sommeAge / n);
 }
 
+static int nbPonts(int taille, const int* mat_adj) {
+    int nb = 0;
+    for (int i=0; i<taille; i++) {
+        for (int j=0; j<taille; j++) {
+            if (mat_adj[i*taille + j]!=0)
+                nb++;
+        }
+    }
+    return nb;
+}
+
 int main(int argc, char** argv) {
 // Initialisation de l'environnement MPI
     int pid, nprocs;
@@ -142,11 +154,22 @@ int main(int argc, char** argv) {
     int tinfos = 2;
     int* infos = new int[tinfos];
 // Lecture du fichier par le precessus root et initialisation du MegaMonde
+    auto debut = chrono::steady_clock::now();
     if (pid==root) {
         mm = generation(fichier/*"monde1.txt"*/);
         infos[0] = tinfos;
         infos[1] = mm->nb_iles;
     }   MPI_Bcast(infos, tinfos, MPI_INT, root, MPI_COMM_WORLD);
+
+    if (pid==root) {
+        cout << nbPonts(infos[1], mm->mat_adj) << " Ponts à l'origine" << endl;
+        if (infos[1] <= 100)
+        for (int i=0; i<infos[1]; i++) {
+            for (int j=0; j<infos[1]; j++) 
+                cout << mm->mat_adj[i*infos[1] + j];
+            cout << " : " << mm->mes_iles[i]->num << "(" << mm->mes_iles[i]->nom << ")" << endl;
+        }
+    }
 
 // Tableau des données du MegaMonde 'mises à plat', utile uniquement pour root
     char* sendBuff = new char[infos[1]*sheet];
@@ -175,7 +198,7 @@ int main(int argc, char** argv) {
     mondeLocal->nb_iles = monNbIle[pid];
     mondeLocal->mat_adj = (int*) malloc(monNbIle[pid] * infos[1] * sizeof(int));
     for (int i=0; i<monNbIle[pid]*infos[1]; i++)
-        mondeLocal->mat_adj[i] = 7;
+        mondeLocal->mat_adj[i] = 0;
     mondeLocal->inflation = inflation_initiale;
     for (int i=0; i<monNbIle[pid]; i++) {
         monIle[i] = (struct ile*)malloc(sizeof(struct ile)); // Récup monde.cpp
@@ -315,10 +338,11 @@ int main(int argc, char** argv) {
             for (int j=0; j<nbTotal; j++)
                 if (matGlobal[monIle[i]->num*nbTotal + j]!=0) {
                  // Si ma médiane > 105% celle du voisin && que mon score est supérieur au sien
-                    if (medianLocal[i] > medianGlobal[j]*1.05 && matGlobal[monIle[i]->num*nbTotal + j]>matGlobal[j*nbTotal + monIle[i]->num])
+                    if (medianLocal[i] > medianGlobal[j]*1.05 && matGlobal[monIle[i]->num*nbTotal + j]>matGlobal[j*nbTotal + monIle[i]->num]) {
                         mondeLocal->mat_adj[i*nbTotal + j]=0; // retire le pont
+                        cout << "Année " << annee << ", l'ile (" << monIle[i]->nom <<") n°" << monIle[i]->num << " détruit le pont la reliant avec l'ile n°" << j <<endl;
                  // Si ma médiane < 95% celle du voisin && que mon score est inférieur au sien
-                    else if (medianLocal[i] < medianGlobal[j]*0.95 && matGlobal[monIle[i]->num*nbTotal + j]<matGlobal[j*nbTotal + monIle[i]->num])
+                    } else if (medianLocal[i] < medianGlobal[j]*0.95 && matGlobal[monIle[i]->num*nbTotal + j]<matGlobal[j*nbTotal + monIle[i]->num])
                         mondeLocal->mat_adj[i*nbTotal + j]=0; // retire le pont
                 }
         }
@@ -459,31 +483,31 @@ int main(int argc, char** argv) {
     annee++;
 }   
  // Tests et print des matrices d'adjacences & rolls
-/*        int* recvBuff2 = (pid==root) ? mm->mat_adj : NULL;
+        int* recvBuff2 = (pid==root) ? mm->mat_adj : NULL;
         p0 = 0;
         for (int p=0; p<nprocs; p++) {
             countsG[p] = monNbIle[p]*nbTotal;
             displsG[p] = p0;
             p0 += countsG[p];
         }   MPI_Gatherv(mondeLocal->mat_adj, monNbIle[pid]*nbTotal, MPI_INT, recvBuff2, countsG, displsG, MPI_INT, root, MPI_COMM_WORLD);
-    if (pid==3)
-        cout << "Ile 9 : " << median(mondeLocal->mes_iles[1]) << endl;
-    if (pid==0) {
-        cout << "Ile 0 : " << median(mondeLocal->mes_iles[0]) << endl;
-        cout << "MATRICE ROLL GLOBALE : " << endl;
-        for (int i=0; i<nbTotal; i++) {
-            for (int j=0; j<nbTotal; j++) 
-                cout << matGlobal[i*nbTotal + j];
-            cout << endl;
-        }
-        cout << "MATRICE ADJ : " << endl;
+    if (pid==root) {
+        int reste = nbPonts(infos[1], mm->mat_adj);
+        cout << reste << " Pont";
+        if (reste > 1)
+            cout << "s";
+        cout << " à la fin" << endl;
+        if (infos[1] <= 100 && reste > 0)
         for (int i=0; i<nbTotal; i++) {
             for (int j=0; j<nbTotal; j++) 
                 cout << mm->mat_adj[i*nbTotal + j];
-            cout << endl;
+            cout << " : " << mm->mes_iles[i]->num << "(" << mm->mes_iles[i]->nom << ")" << endl;
         }
+
+        auto fin = chrono::steady_clock::now();
+        chrono::duration<double> s = fin - debut;
+        cout << "Temps d'execution avec " << nprocs << " processus pour " << nbTotal << " iles : " << s.count() << " secondes "<< endl;
     }
-*/
+
 
 
 //  affichage_monde(mm); - Désactivé, ne sera pas utilisé tant qu'on ne regroupe pas les informations
