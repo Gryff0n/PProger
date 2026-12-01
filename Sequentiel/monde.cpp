@@ -67,7 +67,7 @@ void affichage_monde(struct monde* m) {
         affichage_ile(m->mes_iles[i]);
     cout << "connectivité : " << endl;
     for (int i=0; i<m->nb_iles; i++) {
-        for (int j=0; j<10/*m->nb_iles*/; j++)
+        for (int j=0; j<m->nb_iles; j++)
             cout << m->mat_adj[i*m->nb_iles+j] << " ";
         cout << endl;
     }

@@ -128,7 +128,14 @@ static int nbPonts(int taille, const int* mat_adj) {
                 nb++;
         }
     }
-    return nb;
+    return nb/2;
+}
+
+int compareIle(const void* a, const void* b) {
+    const struct ile* ia = *(const struct ile * const *)a;
+    const struct ile* ib = *(const struct ile * const *)b;
+    // ne pas renvoyer directement ha->revenu - hb->revenu à cause du cast float > int
+    return ia->nb_hab < ib->nb_hab ? 1 : -1;
 }
 
 int main(int argc, char** argv) {
@@ -160,6 +167,9 @@ int main(int argc, char** argv) {
         infos[0] = tinfos;
         infos[1] = mm->nb_iles;
     }   MPI_Bcast(infos, tinfos, MPI_INT, root, MPI_COMM_WORLD);
+
+// Tri décroissant des iles selon nb_hab
+//    if (pid==root) qsort(mm->mes_iles, infos[1], sizeof(struct ile *), compareIle);
 
     if (pid==root) {
         cout << nbPonts(infos[1], mm->mat_adj) << " Ponts à l'origine" << endl;
@@ -317,7 +327,7 @@ int main(int argc, char** argv) {
     // Toutes les médiannes sont maintenant connues, on peux comparer
         for (int i=0; i<monNbIle[pid]; i++) {
             for (int j=0; j<nbTotal; j++) {
-                matLocal[i*nbTotal + j] = 0;
+                matLocal[i*nbTotal + j] = 7;
                 if (mondeLocal->mat_adj[i*nbTotal + j]==1) { // S'il y a un pont
                     if (medianLocal[i] > medianGlobal[j]*1.05) // Si ma médiane > 105% celle du voisin
                         matLocal[i*nbTotal + j] = roll(6,4); // 4 rolls pour essayer de détruire le pont
@@ -338,11 +348,11 @@ int main(int argc, char** argv) {
             for (int j=0; j<nbTotal; j++)
                 if (matGlobal[monIle[i]->num*nbTotal + j]!=0) {
                  // Si ma médiane > 105% celle du voisin && que mon score est supérieur au sien
-                    if (medianLocal[i] > medianGlobal[j]*1.05 && matGlobal[monIle[i]->num*nbTotal + j]>matGlobal[j*nbTotal + monIle[i]->num]) {
+                    if (medianLocal[i] / medianGlobal[j] > 1.05 && matGlobal[monIle[i]->num*nbTotal + j]>matGlobal[j*nbTotal + monIle[i]->num]) {
                         mondeLocal->mat_adj[i*nbTotal + j]=0; // retire le pont
                         cout << "Année " << annee << ", l'ile (" << monIle[i]->nom <<") n°" << monIle[i]->num << " détruit le pont la reliant avec l'ile n°" << j <<endl;
                  // Si ma médiane < 95% celle du voisin && que mon score est inférieur au sien
-                    } else if (medianLocal[i] < medianGlobal[j]*0.95 && matGlobal[monIle[i]->num*nbTotal + j]<matGlobal[j*nbTotal + monIle[i]->num])
+                    } else if (medianLocal[i] / medianGlobal[j] < 0.95 && matGlobal[monIle[i]->num*nbTotal + j]<matGlobal[j*nbTotal + monIle[i]->num])
                         mondeLocal->mat_adj[i*nbTotal + j]=0; // retire le pont
                 }
         }
