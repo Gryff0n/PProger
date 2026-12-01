@@ -1,8 +1,8 @@
 10
 0 taa 5000
 1 fas 6500
-2 bop 1500
-3 mig 500
+2 bop 9500
+3 mig 5000
 4 nur 60
 5 arf 100
 6 pyz 250
