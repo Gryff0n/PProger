@@ -13,6 +13,7 @@ main: main.o monde.o
 	$(MPICXX) $(CFLAGS) -o $@ $^
 
 run: main
+	@clear
 	@mpirun -np 4 ./main ./monde1.txt 0
 	
 run100: main

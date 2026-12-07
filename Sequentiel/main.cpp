@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cfloat>
 #include <chrono>
+#include <math.h>
 
 #include "monde.hpp"
 
@@ -80,7 +81,18 @@ int compare(const void* a, const void* b) {
 */
 static float median(ile* ile) {
     qsort(ile->liste_hab, ile->nb_hab , sizeof(struct habitant *), compare); // On trie liste_hab
-    return ile->liste_hab[ile->nb_hab/2]->revenu; // On prends la personne au centre du tableau
+    for (int i=0; i<ile->nb_hab; i++) {
+        if (ile->liste_hab[i]!=0)
+            return ile->liste_hab[i+((ile->nb_hab-i)/2)]->revenu; // On prends la personne majeur au centre du tableau
+    }
+    return 0.0; // il n'y a que des enfants
+}
+static int diff(float x, float y) {
+    float d = x - y;
+    float max = fmaxf(x,y);
+    if (fabs(d) <= 0.05 * max)
+        return 0;
+    return (d > 0.0) ? 1 : -1;
 }
 
 /** @brief Renvoie le plus grand jet d'un dé de valeur dice sur nb lancés
@@ -124,7 +136,7 @@ static int nbPonts(int taille, const int* mat_adj) {
     int nb = 0;
     for (int i=0; i<taille; i++) {
         for (int j=0; j<taille; j++) {
-            if (mat_adj[i*taille + j]!=0)
+            if (mat_adj[i*taille + j]==1)
                 nb++;
         }
     }
@@ -136,6 +148,51 @@ int compareIle(const void* a, const void* b) {
     const struct ile* ib = *(const struct ile * const *)b;
     // ne pas renvoyer directement ha->revenu - hb->revenu à cause du cast float > int
     return ia->nb_hab < ib->nb_hab ? 1 : -1;
+}
+
+void reorganiser(monde* mm, int* permutations) {
+    int n = mm->nb_iles;
+    int* copie = new int[n*n];
+    for (int i=0; i<n*n; i++)
+        copie[i] = mm->mat_adj[i];
+    for (int i=0; i<n; i++) {
+        int idLigne = mm->mes_iles[i]->num;
+        permutations[idLigne] = i;
+        for (int j=0; j<n; j++) {
+            mm->mat_adj[i*n+j] = copie[idLigne*n + j];
+        }
+    }
+    delete [] copie;
+}
+
+/** @brief Effectue une distribution 'round robin' sur une liste mes_iles préalablement triées
+
+    @param ile** mes_iles - liste d'iles déjà ordonées qu'il faut rétablir équitablement
+    @param int nb_iles - la taille de la liste mes_iles
+    @param int nprocs - le nombre de groupes/processus pour déterminer la répartition
+ */
+void shuffle(ile** mes_iles, int nb_iles, int nprocs) {
+    struct ile** copie = (struct ile**) malloc(nb_iles*sizeof(struct ile*)); // Récup monde.cpp
+
+    int surplus = (nb_iles%nprocs);
+    int* groupes = new int[nprocs];
+
+    for (int i=0; i<nprocs; i++) 
+        groupes[i] = nb_iles/nprocs + (i < surplus ? 1 : 0);
+    
+    for (int i=0; i<nb_iles; i++)
+        copie[i] = mes_iles[i];
+    
+    int disp=0;
+    for (int i=0; i<nprocs; i++) {
+        for (int j=0; j<groupes[i]; j++)
+            mes_iles[disp+j] = copie[i+j*nprocs];
+        disp += groupes[i];
+    }
+    
+    delete [] groupes;
+    free(copie);
+    cout << endl << "SUCCESS" << endl;
 }
 
 int main(int argc, char** argv) {
@@ -169,6 +226,7 @@ int main(int argc, char** argv) {
     }   MPI_Bcast(infos, tinfos, MPI_INT, root, MPI_COMM_WORLD);
 
 // Tri décroissant des iles selon nb_hab
+    int* p = new int[infos[1]];
 //    if (pid==root) qsort(mm->mes_iles, infos[1], sizeof(struct ile *), compareIle);
 
     if (pid==root) {
@@ -177,10 +235,27 @@ int main(int argc, char** argv) {
         for (int i=0; i<infos[1]; i++) {
             for (int j=0; j<infos[1]; j++) 
                 cout << mm->mat_adj[i*infos[1] + j];
-            cout << " : " << mm->mes_iles[i]->num << "(" << mm->mes_iles[i]->nom << ")" << endl;
+            cout << " : " << mm->mes_iles[i]->num << "(" << mm->mes_iles[i]->nom << ") " << mm->mes_iles[i]->nb_hab << " habitants." << endl;
         }
     }
 
+    if (pid==root) { // Réorganisation des iles, puis swap matrice d'adjacence et partage du tableaau des permutations
+        qsort(mm->mes_iles, infos[1], sizeof(struct ile *), compareIle); // tri décroissant des iles par nb_hab
+        shuffle(mm->mes_iles, infos[1], nprocs);    // répartition équilibrée par round robin
+        reorganiser(mm, p); // alignement de mat_adj selon la nouvelle répartition
+    }   MPI_Bcast(p, infos[1], MPI_INT, root, MPI_COMM_WORLD); // i = ligne de mat_adj , p[i] = ile->num correspondant
+
+
+    if (pid==root) {
+        cout << endl << "Une fois réorganisés :" << endl;
+        if (infos[1] <= 100)
+        for (int i=0; i<infos[1]; i++) {
+            for (int j=0; j<infos[1]; j++) 
+                cout << mm->mat_adj[i*infos[1] + j];
+            cout << " : " << mm->mes_iles[i]->num << "(" << mm->mes_iles[i]->nom << ") " << mm->mes_iles[i]->nb_hab << " habitants." << endl;
+        }
+        cout << endl;
+    }   
 // Tableau des données du MegaMonde 'mises à plat', utile uniquement pour root
     char* sendBuff = new char[infos[1]*sheet];
     if (pid==root) {
@@ -259,7 +334,7 @@ int main(int argc, char** argv) {
     }
 
 
-    while (annee < 31) {
+    while (annee < (argc==4 ? atoi(argv[3]) : 31)) {
 // Niveau 1 Fait [1,2,3,4,5,6]
     for (int i=0; i<monNbIle[pid]; i++){ // Pour chacune de mes iles
      // Mort puis naissance de 5% max des habitants
@@ -299,16 +374,16 @@ int main(int argc, char** argv) {
     MPI_Allgatherv(giniLocal, monNbIle[pid], MPI_FLOAT,
                 giniGlobal, countsG, displsG, MPI_FLOAT, MPI_COMM_WORLD);
 
-    if (pid == 0) {
+    if (nbTotal<100 && pid == root) {
         printf("Annee %d, Gini :", annee);
-        for (int j=0; j<nbTotal; j++) printf(" %d:%.3f", j, giniGlobal[j]);
+        for (int j=0; j<nbTotal; j++) printf(" %d:%.3f", j, giniGlobal[p[j]]);
         printf("\n");
     }
 
     for (int i=0; i<monNbIle[pid]; i++) {
         bool voisineSuperieure = false;
         for (int j=0; j<nbTotal && !voisineSuperieure; j++)
-            if (mondeLocal->mat_adj[i*nbTotal + j] == 1 && giniGlobal[j] > monIle[i]->gini)
+            if (mondeLocal->mat_adj[i*nbTotal + j] == 1 && giniGlobal[p[j]] > monIle[i]->gini)
                 voisineSuperieure = true;
 
         if (voisineSuperieure)
@@ -327,16 +402,17 @@ int main(int argc, char** argv) {
     // Toutes les médiannes sont maintenant connues, on peux comparer
         for (int i=0; i<monNbIle[pid]; i++) {
             for (int j=0; j<nbTotal; j++) {
-                matLocal[i*nbTotal + j] = 7;
-                if (mondeLocal->mat_adj[i*nbTotal + j]==1) { // S'il y a un pont
-                    if (medianLocal[i] > medianGlobal[j]*1.05) // Si ma médiane > 105% celle du voisin
-                        matLocal[i*nbTotal + j] = roll(6,4); // 4 rolls pour essayer de détruire le pont
-                    else if (medianLocal[i] < medianGlobal[j]*0.95) // Si ma médiane < 95% celle du voisin
-                        matLocal[i*nbTotal + j] = roll(6,2); // 2 rolls pour essayer de sauver le pont
-                } 
+                matLocal[i*nbTotal+j] = 0;
+                if (mondeLocal->mat_adj[i*nbTotal+j]==1) {// S'il y a un pont
+                    int d = diff(medianLocal[i],medianGlobal[p[j]]);
+                    if (d==1)
+                        matLocal[i*nbTotal + j] = roll(6,4);
+                    if (d==-1)
+                        matLocal[i*nbTotal + j] = roll(6,2);
+                }
             }
         }
-        
+
         p0 = 0; // Réutilisation de countsG et displs pour créer la matrice globale des lancés de dés
         for (int p=0; p<nprocs; p++) {
             countsG[p] = monNbIle[p]*infos[1];
@@ -344,20 +420,33 @@ int main(int argc, char** argv) {
             p0 += countsG[p];
         }   MPI_Allgatherv(matLocal, monNbIle[pid]*infos[1], MPI_INT, matGlobal, countsG, displsG, MPI_INT, MPI_COMM_WORLD);
 
+
+        if (pid==root && nbTotal<100) {
+            cout << "Revenus medians : " << endl;
+            for (int i=0; i<infos[1]; i++)
+                cout << mm->mes_iles[i]->num <<"=" << medianGlobal[i]*1000 << "€, ";
+            cout << endl << "Matrice rolls globale : " << endl;
+            for (int i=0; i<infos[1]; i++) {
+                for (int j=0; j<infos[1]; j++) 
+                    cout << matGlobal[i*infos[1] + j];
+            cout << "| " << mm->mes_iles[i]->num << endl;
+            }
+        }
+        
         for (int i=0; i<monNbIle[pid]; i++) {
-            for (int j=0; j<nbTotal; j++)
-                if (matGlobal[monIle[i]->num*nbTotal + j]!=0) {
-                 // Si ma médiane > 105% celle du voisin && que mon score est supérieur au sien
-                    if (medianLocal[i] / medianGlobal[j] > 1.05 && matGlobal[monIle[i]->num*nbTotal + j]>matGlobal[j*nbTotal + monIle[i]->num]) {
-                        mondeLocal->mat_adj[i*nbTotal + j]=0; // retire le pont
-                        cout << "Année " << annee << ", l'ile (" << monIle[i]->nom <<") n°" << monIle[i]->num << " détruit le pont la reliant avec l'ile n°" << j <<endl;
-                 // Si ma médiane < 95% celle du voisin && que mon score est inférieur au sien
-                    } else if (medianLocal[i] / medianGlobal[j] < 0.95 && matGlobal[monIle[i]->num*nbTotal + j]<matGlobal[j*nbTotal + monIle[i]->num])
-                        mondeLocal->mat_adj[i*nbTotal + j]=0; // retire le pont
+            for (int j=0; j<nbTotal; j++) {
+                if (matLocal[i*nbTotal + j]!=0) { // Si j'ai effectué un roll, alors il y a conflit avec l'ile voisine num j
+                    int d = diff(medianLocal[i],medianGlobal[p[j]]);
+                    if (d==1 && matLocal[i*nbTotal + j] > matGlobal[p[j]*nbTotal+monIle[i]->num]) 
+                        mondeLocal->mat_adj[i*nbTotal + j] = 0;
+                    if (d==-1 && matLocal[i*nbTotal + j] < matGlobal[p[j]*nbTotal+monIle[i]->num]) 
+                        mondeLocal->mat_adj[i*nbTotal + j] = 0;
                 }
+            }
+        
         }
 
-        p0 = 0;
+        p0 = 0; // JE SAIS PLUS POURQUOI MAIS FAUT PAS Y TOUCHER
         for (int p = 0; p < nprocs; p++) {
             countsG[p] = monNbIle[p];
             displsG[p] = p0;
@@ -483,23 +572,23 @@ int main(int argc, char** argv) {
 
     }
 
+    if (annee%10==0 && pid==root) {
+        auto top = chrono::steady_clock::now();
+        chrono::duration<double> s = top - debut;
+        cout << "Temps pour finir année " << annee << " : "<< s.count() << " secondes "<< endl;
 
-
-    if (pid==0 && monNbIle[pid] > 0) {
-    //    cout << annee << " [" << medianGlobal[0] << ", " << medianGlobal[1] << ", "  << medianGlobal[2] << ", "<< medianGlobal[3] << ", " << medianGlobal[4] << ", " << medianGlobal[5] << ", " << medianGlobal[6] << ", "<< medianGlobal[7] << ", " << medianGlobal[8] << ", " << medianGlobal[9] << "]" << endl << endl;
-    //    affichage_ile(monIle[0]);
-    //    affichage_monde(mondeLocal);
     }
+
     annee++;
 }   
  // Tests et print des matrices d'adjacences & rolls
-        int* recvBuff2 = (pid==root) ? mm->mat_adj : NULL;
-        p0 = 0;
-        for (int p=0; p<nprocs; p++) {
-            countsG[p] = monNbIle[p]*nbTotal;
-            displsG[p] = p0;
-            p0 += countsG[p];
-        }   MPI_Gatherv(mondeLocal->mat_adj, monNbIle[pid]*nbTotal, MPI_INT, recvBuff2, countsG, displsG, MPI_INT, root, MPI_COMM_WORLD);
+    int* recvBuff2 = (pid==root) ? mm->mat_adj : NULL;
+    p0 = 0;
+    for (int p=0; p<nprocs; p++) {
+        countsG[p] = monNbIle[p]*nbTotal;
+        displsG[p] = p0;
+        p0 += countsG[p];
+    }   MPI_Gatherv(mondeLocal->mat_adj, monNbIle[pid]*nbTotal, MPI_INT, recvBuff2, countsG, displsG, MPI_INT, root, MPI_COMM_WORLD);
     if (pid==root) {
         int reste = nbPonts(infos[1], mm->mat_adj);
         cout << reste << " Pont";

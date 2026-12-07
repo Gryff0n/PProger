@@ -10,10 +10,11 @@ Liste des commandes :
     - make clean & cleanall.
 
 Pour executer le programme manuellement (considérant qu vous executez la commende depuis le chemin ./sequentiel):
-    mpirun -np NPROCS ./main ./MON_FICHER.txt ROOT
+    mpirun -np NPROCS ./main ./MON_FICHER.txt ROOT NB_ANNEE
         - NPROCS : int (nombre de processus)
         - ./MON_FICHIER.txt : path de votre fichier texte au format attendu
         - ROOT : int (id du processus qui sera le maitre)
+        - NB_ANNEE : INT OPTIONNEL (nombre d'années à simuler)
 
 Format du fichier .txt attendu :
 X - nombre d'iles
