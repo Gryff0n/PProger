@@ -6,6 +6,7 @@
 #include <cfloat>
 #include <chrono>
 #include <math.h>
+#include <iomanip>
 
 #include "monde.hpp"
 
@@ -87,6 +88,12 @@ static float median(ile* ile) {
     }
     return 0.0; // il n'y a que des enfants
 }
+
+/** Calcule la différence entre deux floats pour voir s'ils diffèrent de 50% ou plus
+
+    @param float x,y - floats à comparer
+    @return int - si x < y de 5%+ alors -1, si équivalent 0, si suppérieur de 5%+ alors 1
+*/
 static int diff(float x, float y) {
     float d = x - y;
     float max = fmaxf(x,y);
@@ -132,6 +139,11 @@ static void calculMoyennes(const ile* ile, float* revenuMoyen, float* ageMoyen) 
     *ageMoyen    = (float)(sommeAge / n);
 }
 
+/** @brief Renvoie le nombre ponts dans une matrie d'adjacence
+
+    @param int taille - Longueur d'une arête de la matrice
+    @param int* mat_adj - Tableau d'entiers dont on souhaite compter les ponts (représentés par un 1)
+*/
 static int nbPonts(int taille, const int* mat_adj) {
     int nb = 0;
     for (int i=0; i<taille; i++) {
@@ -143,6 +155,8 @@ static int nbPonts(int taille, const int* mat_adj) {
     return nb/2;
 }
 
+/** @brief Fonction pour le qsort
+*/
 int compareIle(const void* a, const void* b) {
     const struct ile* ia = *(const struct ile * const *)a;
     const struct ile* ib = *(const struct ile * const *)b;
@@ -150,6 +164,11 @@ int compareIle(const void* a, const void* b) {
     return ia->nb_hab < ib->nb_hab ? 1 : -1;
 }
 
+/** @brief Réorganise la mat_adj d'un monde et enregistre les permutations dans un tableau donné
+
+    @param monde* mm - Struct Monde dont il faut réordonner la matrice
+    @param int* permutations - Tableau [mm->nb_iles*nb_iles] déjà initialisé
+ */
 void reorganiser(monde* mm, int* permutations) {
     int n = mm->nb_iles;
     int* copie = new int[n*n];
@@ -192,7 +211,6 @@ void shuffle(ile** mes_iles, int nb_iles, int nprocs) {
     
     delete [] groupes;
     free(copie);
-    cout << endl << "SUCCESS" << endl;
 }
 
 int main(int argc, char** argv) {
@@ -212,8 +230,10 @@ int main(int argc, char** argv) {
     char* fichier = argv[1];
     int root = atoi(argv[2]);
     struct monde* mm;
-    int annee = 1;
+    int annee = 1, maxAnnee = (argc==4) ? atoi(argv[3]) : 30;
+    int max = 50; // Valeur à changer pour décider de la limite de print des affichages
     srand(time(nullptr) + pid);
+    cout << setprecision(3);
 // Tableau des informations utiles [0-tailleDuTableau, 1-nombreTotalIles]
     int tinfos = 2;
     int* infos = new int[tinfos];
@@ -227,11 +247,12 @@ int main(int argc, char** argv) {
 
 // Tri décroissant des iles selon nb_hab
     int* p = new int[infos[1]];
-//    if (pid==root) qsort(mm->mes_iles, infos[1], sizeof(struct ile *), compareIle);
-
+// Affichage du monde à l'origine
     if (pid==root) {
+        cout << endl << "/!\\ Simulation d'un monde de " << infos[1] << " îles sur " << maxAnnee << " années. /!\\" << endl;
+        cout << "Monde généré à partir du fichier :" << endl;
         cout << nbPonts(infos[1], mm->mat_adj) << " Ponts à l'origine" << endl;
-        if (infos[1] <= 100)
+        cout << "[matrice adjacence] : ile->num(ile->nom) ile->nb_hab" << endl;
         for (int i=0; i<infos[1]; i++) {
             for (int j=0; j<infos[1]; j++) 
                 cout << mm->mat_adj[i*infos[1] + j];
@@ -248,7 +269,7 @@ int main(int argc, char** argv) {
 
     if (pid==root) {
         cout << endl << "Une fois réorganisés :" << endl;
-        if (infos[1] <= 100)
+        if (infos[1] <= max)
         for (int i=0; i<infos[1]; i++) {
             for (int j=0; j<infos[1]; j++) 
                 cout << mm->mat_adj[i*infos[1] + j];
@@ -334,7 +355,7 @@ int main(int argc, char** argv) {
     }
 
 
-    while (annee < (argc==4 ? atoi(argv[3]) : 31)) {
+    while (annee <= maxAnnee) {
 // Niveau 1 Fait [1,2,3,4,5,6]
     for (int i=0; i<monNbIle[pid]; i++){ // Pour chacune de mes iles
      // Mort puis naissance de 5% max des habitants
@@ -373,12 +394,6 @@ int main(int argc, char** argv) {
 
     MPI_Allgatherv(giniLocal, monNbIle[pid], MPI_FLOAT,
                 giniGlobal, countsG, displsG, MPI_FLOAT, MPI_COMM_WORLD);
-
-    if (nbTotal<100 && pid == root) {
-        printf("Annee %d, Gini :", annee);
-        for (int j=0; j<nbTotal; j++) printf(" %d:%.3f", j, giniGlobal[p[j]]);
-        printf("\n");
-    }
 
     for (int i=0; i<monNbIle[pid]; i++) {
         bool voisineSuperieure = false;
@@ -420,19 +435,6 @@ int main(int argc, char** argv) {
             p0 += countsG[p];
         }   MPI_Allgatherv(matLocal, monNbIle[pid]*infos[1], MPI_INT, matGlobal, countsG, displsG, MPI_INT, MPI_COMM_WORLD);
 
-
-        if (pid==root && nbTotal<100) {
-            cout << "Revenus medians : " << endl;
-            for (int i=0; i<infos[1]; i++)
-                cout << mm->mes_iles[i]->num <<"=" << medianGlobal[i]*1000 << "€, ";
-            cout << endl << "Matrice rolls globale : " << endl;
-            for (int i=0; i<infos[1]; i++) {
-                for (int j=0; j<infos[1]; j++) 
-                    cout << matGlobal[i*infos[1] + j];
-            cout << "| " << mm->mes_iles[i]->num << endl;
-            }
-        }
-        
         for (int i=0; i<monNbIle[pid]; i++) {
             for (int j=0; j<nbTotal; j++) {
                 if (matLocal[i*nbTotal + j]!=0) { // Si j'ai effectué un roll, alors il y a conflit avec l'ile voisine num j
@@ -445,6 +447,14 @@ int main(int argc, char** argv) {
             }
         
         }
+
+        int* recvBuff2 = (pid==root) ? mm->mat_adj : NULL;
+        p0 = 0;
+        for (int p=0; p<nprocs; p++) {
+            countsG[p] = monNbIle[p]*nbTotal;
+            displsG[p] = p0;
+            p0 += countsG[p];
+        }   MPI_Gatherv(mondeLocal->mat_adj, monNbIle[pid]*nbTotal, MPI_INT, recvBuff2, countsG, displsG, MPI_INT, root, MPI_COMM_WORLD);
 
         p0 = 0; // JE SAIS PLUS POURQUOI MAIS FAUT PAS Y TOUCHER
         for (int p = 0; p < nprocs; p++) {
@@ -572,41 +582,49 @@ int main(int argc, char** argv) {
 
     }
 
-    if (annee%10==0 && pid==root) {
-        auto top = chrono::steady_clock::now();
-        chrono::duration<double> s = top - debut;
-        cout << "Temps pour finir année " << annee << " : "<< s.count() << " secondes "<< endl;
+    if (nbTotal<=max && pid == root) { // Print récap fin d'année
+        cout << endl << "ANNÉE n°" << annee << endl << "Coefs de gini :" << endl;
+        for (int i=0; i<nbTotal; i++) {
+            cout << mm->mes_iles[p[i]]->nom << "(" << giniGlobal[p[i]] << ") ";
+            if (i%10==0 && i!=0) cout << endl;
+        }   cout << endl; 
 
+        if (annee%5==0) {
+            int reste = nbPonts(nbTotal, mm->mat_adj);
+            if (reste==0) 
+                cout << "Il n'y a plus aucun ponts encore en état dans ce monde.";
+            else {  
+                cout << "Il reste " << reste << " pont"; 
+                if(reste>1) cout << "s";
+                cout << "   (mat_adj| ile revenu médian |mat_roll)" << endl;
+                for (int i=0; i<nbTotal*nbTotal; i++) {
+                    cout << mm->mat_adj[i];
+                    if ((i+1)%nbTotal==0) {
+                        cout << "| " << mm->mes_iles[i/nbTotal]->num << "(" << mm->mes_iles[i/nbTotal]->nom << ")";
+                        cout << " Revenu médian : " << (int) (medianGlobal[p[i/nbTotal]]*1000) << "€ |";
+                        for (int r=nbTotal-1; r>=0; r--)
+                            cout << matGlobal[i-r];
+                        cout << endl;
+                    }
+                }
+
+            }
+        }
+
+        if (annee%10==0) {
+            auto top = chrono::steady_clock::now();
+            chrono::duration<double> s = top - debut;
+            cout << endl << "    Temps pour simuler jusqu'à fin de l'année " << annee << " : "<< s.count() << " secondes."<< endl;
+        }
     }
 
     annee++;
 }   
- // Tests et print des matrices d'adjacences & rolls
-    int* recvBuff2 = (pid==root) ? mm->mat_adj : NULL;
-    p0 = 0;
-    for (int p=0; p<nprocs; p++) {
-        countsG[p] = monNbIle[p]*nbTotal;
-        displsG[p] = p0;
-        p0 += countsG[p];
-    }   MPI_Gatherv(mondeLocal->mat_adj, monNbIle[pid]*nbTotal, MPI_INT, recvBuff2, countsG, displsG, MPI_INT, root, MPI_COMM_WORLD);
-    if (pid==root) {
-        int reste = nbPonts(infos[1], mm->mat_adj);
-        cout << reste << " Pont";
-        if (reste > 1)
-            cout << "s";
-        cout << " à la fin" << endl;
-        if (infos[1] <= 100 && reste > 0)
-        for (int i=0; i<nbTotal; i++) {
-            for (int j=0; j<nbTotal; j++) 
-                cout << mm->mat_adj[i*nbTotal + j];
-            cout << " : " << mm->mes_iles[i]->num << "(" << mm->mes_iles[i]->nom << ")" << endl;
-        }
-
-        auto fin = chrono::steady_clock::now();
-        chrono::duration<double> s = fin - debut;
-        cout << "Temps d'execution avec " << nprocs << " processus pour " << nbTotal << " iles : " << s.count() << " secondes "<< endl;
+    if (pid==root){
+        auto top = chrono::steady_clock::now();
+        chrono::duration<double> s = top - debut;
+        cout << endl << "    Temps final pour simuler jusqu'à fin de l'année " << maxAnnee << " : "<< s.count() << " secondes."<< endl;
     }
-
 
 
 //  affichage_monde(mm); - Désactivé, ne sera pas utilisé tant qu'on ne regroupe pas les informations
